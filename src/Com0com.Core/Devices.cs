@@ -387,15 +387,21 @@ internal sealed class Devices(ISetupUi ui)
     }
 
     /// <summary>Creates a root-enumerated device node and (optionally) installs its driver.</summary>
-    public bool InstallDevice(string infPath, string devId, Func<Device, bool>? onRegistered, bool updateDriver, RebootFlag? reboot)
+    /// <param name="thisDeviceOnly">
+    /// Install the driver on the new device only (DiInstallDevice, driver package already in the store) instead of
+    /// updating every device with this hardware ID, which restarts all existing pairs. Used by the new tools.
+    /// </param>
+    public bool InstallDevice(string infPath, string devId, Func<Device, bool>? onRegistered, bool updateDriver, RebootFlag? reboot,
+        bool thisDeviceOnly = false)
     {
         Step res;
-        do res = TryInstallDevice(infPath, devId, onRegistered, updateDriver, reboot);
+        do res = TryInstallDevice(infPath, devId, onRegistered, updateDriver, reboot, thisDeviceOnly);
         while (res == Step.TryAgain);
         return res == Step.Continue;
     }
 
-    private Step TryInstallDevice(string infPath, string devId, Func<Device, bool>? onRegistered, bool updateDriver, RebootFlag? reboot)
+    private Step TryInstallDevice(string infPath, string devId, Func<Device, bool>? onRegistered, bool updateDriver, RebootFlag? reboot,
+        bool thisDeviceOnly)
     {
         var className = new StringBuilder(64);
         if (!SetupDiGetINFClassW(infPath, out Guid classGuid, className, (uint)className.Capacity, out _))
@@ -443,8 +449,17 @@ internal sealed class Devices(ISetupUi ui)
 
             if (res == Step.Continue && updateDriver)
             {
-                var r = UpdateDriver(infPath, devId, 0, true, reboot);
-                res = r == Choice.Continue ? Step.Continue : r == Choice.TryAgain ? Step.TryAgain : Step.Cancel;
+                if (thisDeviceOnly && DiInstallDevice(IntPtr.Zero, set, ref dev.Data, IntPtr.Zero, 0, out bool rb))
+                {
+                    if (rb && reboot != null) reboot.Required = true;
+                }
+                else
+                {
+                    if (thisDeviceOnly)
+                        ui.Line($"DiInstallDevice: {UiExtensions.FormatError(Marshal.GetLastWin32Error())}; updating all devices instead");
+                    var r = UpdateDriver(infPath, devId, 0, true, reboot);
+                    res = r == Choice.Continue ? Step.Continue : r == Choice.TryAgain ? Step.TryAgain : Step.Cancel;
+                }
             }
 
             if (res != Step.Continue && !SetupDiCallClassInstaller(DIF_REMOVE, set, ref dev.Data))

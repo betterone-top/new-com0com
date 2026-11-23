@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Runtime.InteropServices;
 using Microsoft.Win32;
 using static Com0com.Core.Native.NativeMethods;
@@ -20,6 +21,19 @@ public sealed class SetupOptions
 
     /// <summary>Show default values in traced parameter strings.</summary>
     public bool DetailParams { get; set; }
+
+    /// <summary>
+    /// New tools: install the driver on a new pair only, instead of updating the driver of every pair (as the
+    /// original setup did), which restarts all existing pairs and gets slower with every pair.
+    /// </summary>
+    public bool FastInstall { get; set; }
+
+    /// <summary>
+    /// New tools: when picking a free pair number, skip numbers whose port device objects still exist. A port
+    /// that was held open while its pair was removed lives on until the next reboot; a new pair with that
+    /// number can't create its port, so Windows never gives it a COM number.
+    /// </summary>
+    public bool SkipStaleNumbers { get; set; }
 }
 
 /// <summary>One port of a pair as seen by the list operation.</summary>
@@ -43,6 +57,14 @@ public sealed class PortInfo
 
     /// <summary>Problem code when <see cref="State"/> is <see cref="PortState.Problem"/>.</summary>
     public uint ProblemCode { get; internal init; }
+
+    /// <summary>
+    /// Windows is still setting the port up: its driver isn't installed yet (code 1), or it is a COM# port
+    /// the Ports class installer hasn't given a number yet. Takes a few seconds after a pair is added.
+    /// </summary>
+    public bool Settling =>
+        (State == PortState.Problem && ProblemCode == Native.NativeMethods.CM_PROB_NOT_CONFIGURED) ||
+        (State == PortState.Running && C0C.IsComClass(Parameters.PortName) && Parameters.RealPortName.Length == 0);
 
     /// <summary>Name an application should open (RealPortName for COM# ports).</summary>
     public string DisplayName =>
@@ -116,6 +138,9 @@ public sealed class Com0comSetup
     private static readonly DevProperties BusMatch = new(C0C.BusDeviceId);
 
     private static DevProperties PortMatch(int num, bool isA) => new(C0C.PortDeviceId, PhObjName: C0C.DeviceName(isA, num));
+
+    /// <summary>An operation outside this class (e.g. removing a serial port device) needs a restart.</summary>
+    internal void MarkRebootRequired() => RebootRequired = true;
 
     private void PromptReboot(RebootFlag reboot)
     {
@@ -350,6 +375,31 @@ public sealed class Com0comSetup
     /// <summary>All installed pairs (sorted by number). Loads RealPortName for COM# ports.</summary>
     public List<PairInfo> ListPairs()
     {
+        // One pass over the port devices, not one per port: a device enumeration walks every device on the
+        // system, so per-port enumerations made listing quadratic in the number of pairs (seconds at 90 pairs).
+        var devs = new Dictionary<string, (string? FriendlyName, PortState State, uint Problem, string? Real)>(
+            StringComparer.OrdinalIgnoreCase);
+        _dev.EnumDevices(new DevProperties(C0C.PortDeviceId), dev =>
+        {
+            if (dev.Props.PhObjName is not { } ph) return true;
+            var state = PortState.Running;
+            uint problem = 0;
+            if (CM_Get_DevNode_Status(out uint st, out uint pr, dev.DevInst, 0) == CR_SUCCESS)
+            {
+                if ((st & DN_HAS_PROBLEM) != 0)
+                {
+                    state = pr == CM_PROB_DISABLED ? PortState.Disabled : PortState.Problem;
+                    problem = pr;
+                }
+                else if ((st & DN_NEED_RESTART) != 0)
+                {
+                    state = PortState.RestartRequired;
+                }
+            }
+            devs[ph] = (dev.GetStringProperty(SPDRP_FRIENDLYNAME), state, problem, ReadDevPortName(dev));
+            return true;
+        });
+
         var pairs = new List<PairInfo>();
         _dev.EnumDevices(BusMatch, bus =>
         {
@@ -360,30 +410,15 @@ public sealed class Com0comSetup
             {
                 bool isA = j == 0;
                 var p = LoadParams(n, isA);
-                string? fname = null;
-                bool present = false;
-                var state = PortState.Running;
-                uint problem = 0;
-                _dev.EnumDevices(PortMatch(n, isA), dev =>
+                if (devs.TryGetValue(C0C.DeviceName(isA, n), out var d))
                 {
-                    present = true;
-                    if (CM_Get_DevNode_Status(out uint st, out uint pr, dev.DevInst, 0) == CR_SUCCESS)
-                    {
-                        if ((st & DN_HAS_PROBLEM) != 0)
-                        {
-                            state = pr == CM_PROB_DISABLED ? PortState.Disabled : PortState.Problem;
-                            problem = pr;
-                        }
-                        else if ((st & DN_NEED_RESTART) != 0)
-                        {
-                            state = PortState.RestartRequired;
-                        }
-                    }
-                    fname = dev.GetStringProperty(SPDRP_FRIENDLYNAME);
-                    if (C0C.IsComClass(p.PortName) && ReadDevPortName(dev) is { } real) p.InitRealPortName(real);
-                    return true;
-                });
-                ports[j] = new PortInfo(p, fname, present, state) { ProblemCode = problem };
+                    if (C0C.IsComClass(p.PortName) && d.Real is { } real) p.InitRealPortName(real);
+                    ports[j] = new PortInfo(p, d.FriendlyName, true, d.State) { ProblemCode = d.Problem };
+                }
+                else
+                {
+                    ports[j] = new PortInfo(p, null, false, PortState.Running);
+                }
             }
             pairs.Add(new PairInfo(n, ports[0], ports[1], bus.GetStringProperty(SPDRP_FRIENDLYNAME)));
             return true;
@@ -538,15 +573,29 @@ public sealed class Com0comSetup
 
     // ------------------------------------------------------------------ install / remove
 
-    private int AllocPortNum(int wanted)
+    private int AllocPortNum(int wanted, bool any = false)
     {
         var busy = new HashSet<int>();
         if (_dev.EnumDevices(BusMatch, bus => { int n = bus.PortNum; if (n >= 0) busy.Add(n); return true; }) < 0)
             return -1;
+        if (any && Options.SkipStaleNumbers) busy.UnionWith(LeftoverPortNumbers());
         if (!busy.Contains(wanted)) return wanted;
         int i = 0;
         while (busy.Contains(i)) i++;
         return i;
+    }
+
+    /// <summary>Pair numbers that have a port device object (\Device\com0com1&lt;n&gt; or 2&lt;n&gt;).</summary>
+    public static HashSet<int> LeftoverPortNumbers()
+    {
+        var nums = new HashSet<int>();
+        foreach (var name in Native.NtObjects.Names(@"\Device"))
+        {
+            if (!name.StartsWith("com0com", StringComparison.OrdinalIgnoreCase) || name.Length < 9) continue;
+            if (name[7] is not ('1' or '2')) continue;
+            if (int.TryParse(name.AsSpan(8), NumberStyles.None, CultureInfo.InvariantCulture, out int n)) nums.Add(n);
+        }
+        return nums;
     }
 
     /// <summary>
@@ -569,7 +618,7 @@ public sealed class Com0comSetup
         do
         {
             res = Choice.Continue;
-            i = AllocPortNum(num >= 0 ? num : 0);
+            i = AllocPortNum(num >= 0 ? num : 0, num < 0);
             if (i < 0) return -1;
             if (num >= 0 && num != i)
             {
@@ -624,6 +673,9 @@ public sealed class Com0comSetup
             return -1;
         }
 
+        // DiInstallDevice takes the driver from the driver store: make sure the package is there.
+        bool fast = Options.FastInstall && !Options.NoUpdate && EnsureInfsInStore();
+
         var reboot = new RebootFlag();
         bool ok = _dev.InstallDevice(InfPath(C0C.InfName), C0C.BusDeviceId, dev =>
         {
@@ -641,7 +693,7 @@ public sealed class Com0comSetup
                         return false;
                 }
             }
-        }, !Options.NoUpdate, reboot);
+        }, !Options.NoUpdate, reboot, fast);
         if (!ok) return -1;
 
         UpdateFriendlyNamesBus(i);
@@ -755,6 +807,150 @@ public sealed class Com0comSetup
             }
         }
         return true;
+    }
+
+    /// <summary>
+    /// Makes sure the Ports class INF (comport.inf) is in the driver store, so that COM# ports get a COM number.
+    /// The original setup relied on its installer having run "preinstall"; without it (e.g. after an
+    /// uninstall) COM# ports stay without a driver (device problem code 28). Used by the new tools only.
+    /// </summary>
+    public bool EnsureComClassInf()
+    {
+        string path = InfPath(C0C.InfNameComPort);
+        if (!File.Exists(path)) return CheckInfFiles();
+        using var f = new InfFile(_ui, path);
+        if (f.OemPath != null) return true;
+        _ui.Line("The Ports class INF is not installed yet:");
+        return f.InstallOemInf();
+    }
+
+    private bool _infsInStore;
+
+    /// <summary>Puts the com0com INF files into the driver store if they aren't there (once per instance).</summary>
+    private bool EnsureInfsInStore()
+    {
+        if (_infsInStore) return true;
+        foreach (var inf in InfInstallList)
+        {
+            using var f = new InfFile(_ui, InfPath(inf.InfName));
+            if (f.OemPath == null && !f.InstallOemInf()) return false;
+        }
+        return _infsInStore = true;
+    }
+
+    /// <summary>True for "COM&lt;n&gt;" (n ≥ 1): a name the Ports class can give a port.</summary>
+    public static bool IsComNumberName(string? name) => ComNumber(name) > 0;
+
+    /// <summary>n of "COM&lt;n&gt;" within the ComDB range 1-4096, otherwise 0.</summary>
+    public static int ComNumber(string? name) =>
+        name is { Length: > 3 and <= 7 } && name.StartsWith("COM", StringComparison.OrdinalIgnoreCase) &&
+        name[3] != '0' && name.AsSpan(3).IndexOfAnyExceptInRange('0', '9') < 0 &&
+        int.TryParse(name.AsSpan(3), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int n) &&
+        n <= COMDB_MAX_PORTS_ARBITRATED
+            ? n : 0;
+
+    /// <summary>
+    /// New tools: a port named COM&lt;n&gt; is installed as COM# (Ports class, listed under "Ports (COM &amp; LPT)")
+    /// and then renamed to COM&lt;n&gt;. Returns the PortName to install with and the real name to assign later.
+    /// </summary>
+    public static (string PortName, string? RealName) PortsClassName(string name) =>
+        IsComNumberName(name) ? (C0C.PortNameComClass, name.ToUpperInvariant()) : (name, null);
+
+    /// <summary>Checks before installing that a wanted COM name isn't in use yet (tells the user if it is).</summary>
+    public bool IsComNameFree(string? name)
+    {
+        if (name == null || BusyNames(name).Count == 0) return true;
+        _ui.Show(Buttons.Ok, $"The port name {name} is already in use.\n");
+        return false;
+    }
+
+    /// <summary>
+    /// Reserves the wanted COM numbers in ComDB before COM# ports are installed, so that the Ports class
+    /// installer gives the new ports other (temporary) numbers: otherwise a new port can temporarily get the
+    /// number another new port is to be renamed to. Returns the numbers reserved here; <see cref="AssignComNames"/>
+    /// releases each one just before renaming, <see cref="ReleaseComNames"/> releases what is left.
+    /// </summary>
+    public List<string> ReserveComNames(IEnumerable<string?> names)
+    {
+        var reserved = new List<string>();
+        foreach (var n in names)
+            if (n != null && _comDb.Claim(n)) reserved.Add(n);
+        return reserved;
+    }
+
+    /// <summary>
+    /// Zero-based COM numbers logged "in use" in ComDB, or null if it can't be read. ComDBOpen needs admin rights;
+    /// without them the bitmap is read from the registry (msports keeps it there, readable by everyone).
+    /// </summary>
+    public HashSet<int>? ComDbInUse()
+    {
+        if (_comDb.LoadSystem(showErrors: false) is { } set) return set;
+        using var key = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\COM Name Arbiter");
+        if (key?.GetValue("ComDB") is not byte[] bits) return null;
+        var nums = new HashSet<int>();
+        for (int n = 0; n < bits.Length * 8 && n < Native.NativeMethods.COMDB_MAX_PORTS_ARBITRATED; n++)
+            if ((bits[n / 8] & (1 << (n % 8))) != 0) nums.Add(n);
+        return nums;
+    }
+
+    public void ReleaseComNames(List<string> reserved)
+    {
+        foreach (var n in reserved) _comDb.Release(n);
+        reserved.Clear();
+    }
+
+    /// <summary>
+    /// Waits until Windows has set up both ports of a new pair (present and not <see cref="PortInfo.Settling"/>).
+    /// Used by the new tools so that the pair isn't shown half installed.
+    /// </summary>
+    public bool WaitPairReady(int num, int timeoutSeconds = 30)
+    {
+        if (Options.NoUpdate) return false; // no driver is installed on the ports, they won't get ready
+        var until = DateTime.UtcNow.AddSeconds(timeoutSeconds);
+        while (true)
+        {
+            var pair = ListPairs().FirstOrDefault(p => p.Num == num);
+            if (pair == null) return false;
+            if (pair.A.Present && pair.B.Present && !pair.A.Settling && !pair.B.Settling) return true;
+            if (DateTime.UtcNow >= until) return false;
+            Thread.Sleep(300);
+        }
+    }
+
+    /// <summary>
+    /// Gives the COM# ports of pair <paramref name="num"/> the wanted COM numbers once the Ports class
+    /// installer has assigned one (see <see cref="PortsClassName"/>). Used by the new tools only.
+    /// </summary>
+    public bool AssignComNames(int num, string? realA, string? realB, List<string>? reserved = null, int timeoutSeconds = 60)
+    {
+        if (realA == null && realB == null) return true;
+        var until = DateTime.UtcNow.AddSeconds(timeoutSeconds);
+        PairInfo? pair;
+        while (true)
+        {
+            WaitForInstallCompletion(5, false);
+            pair = ListPairs().FirstOrDefault(p => p.Num == num);
+            bool ready = pair != null &&
+                         (realA == null || pair.A.Parameters.RealPortName.Length > 0) &&
+                         (realB == null || pair.B.Parameters.RealPortName.Length > 0);
+            if (ready) break;
+            if (DateTime.UtcNow >= until)
+            {
+                _ui.Show(Buttons.Ok, $"Windows did not assign COM numbers to pair {num} in time.\n" +
+                                     "Rename the ports later (RealPortName).\n", warning: true);
+                return false;
+            }
+            Thread.Sleep(500);
+        }
+
+        bool ok = true;
+        foreach (var (isA, real) in new[] { (true, realA), (false, realB) })
+        {
+            if (real == null || pair![isA].DisplayName.Equals(real, StringComparison.OrdinalIgnoreCase)) continue;
+            if (reserved?.Remove(real) == true) _comDb.Release(real); // ChangePort claims it for the port
+            ok &= ChangePort(C0C.PortId(isA, num), "RealPortName=" + real);
+        }
+        return ok;
     }
 
     private bool Reload(string hardwareId, string? infPath, RebootFlag reboot)

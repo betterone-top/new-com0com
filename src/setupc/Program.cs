@@ -11,7 +11,7 @@ namespace Com0com.Setupc;
 /// </summary>
 internal static class Program
 {
-    private const string Title = "Setup for NewVirtualCOMPair";
+    private const string Title = "Setup for NewVirtualSerial";
 
     private static int Main(string[] args)
     {

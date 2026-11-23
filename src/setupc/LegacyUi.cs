@@ -11,7 +11,7 @@ internal sealed class LegacyUi : ISetupUi
 {
     public bool Silent { get; set; }
     public string? OutputFile { get; set; }
-    public string Title { get; set; } = "Setup for NewVirtualCOMPair";
+    public string Title { get; set; } = "Setup for NewVirtualSerial";
 
     /// <summary>Console only (help text, "Invalid command"), like the original ConsoleWrite().</summary>
     public static void ConsoleWrite(string text)

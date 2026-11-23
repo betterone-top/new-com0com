@@ -104,7 +104,7 @@ internal sealed class MessageDialog : Window
     };
 
     /// <summary>Shows a modal box; closing it with the window button counts as Cancel (or No / OK).</summary>
-    public static async Task<Choice> ShowAsync(Window owner, string message, Buttons buttons, DialogKind kind, string title = "NewVirtualCOMPair")
+    public static async Task<Choice> ShowAsync(Window owner, string message, Buttons buttons, DialogKind kind, string title = "NewVirtualSerial")
     {
         var dlg = new MessageDialog(message, title, ButtonsFor(buttons), kind);
         await dlg.ShowDialog(owner);
@@ -117,18 +117,18 @@ internal sealed class MessageDialog : Window
         };
     }
 
-    public static Task ShowInfoAsync(Window owner, string message, string title = "NewVirtualCOMPair") =>
+    public static Task ShowInfoAsync(Window owner, string message, string title = "NewVirtualSerial") =>
         ShowAsync(owner, message, Buttons.Ok, DialogKind.Info, title);
 
     public static async Task<bool> ConfirmAsync(Window owner, string message, DialogKind kind = DialogKind.Question) =>
         await ShowAsync(owner, message, Buttons.OkCancel, kind) == Choice.Ok;
 
     /// <summary>Yes / No question (MessageBoxButtons.YesNo of the original).</summary>
-    public static async Task<bool> YesNoAsync(Window owner, string message, string title = "NewVirtualCOMPair") =>
+    public static async Task<bool> YesNoAsync(Window owner, string message, string title = "NewVirtualSerial") =>
         await ShowAsync(owner, message, Buttons.YesNo, DialogKind.Question, title) == Choice.Yes;
 
     /// <summary>Yes / No / Cancel question; closing the box counts as Cancel.</summary>
-    public static async Task<Choice> YesNoCancelAsync(Window owner, string message, string title = "NewVirtualCOMPair")
+    public static async Task<Choice> YesNoCancelAsync(Window owner, string message, string title = "NewVirtualSerial")
     {
         var dlg = new MessageDialog(message, title,
             [("Yes", Choice.Yes, true, false), ("No", Choice.No, false, false), ("Cancel", Choice.Cancel, false, true)],

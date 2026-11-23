@@ -13,6 +13,10 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "setupc", "src\setupc\setupc
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "setupcn", "src\setupcn\setupcn.csproj", "{8CC780CE-FC57-4912-B3A6-5F0362BE9CC9}"
 EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{827E0CD3-B72D-47B6-A68D-7590B98EB39B}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "setupgn", "src\setupgn\setupgn.csproj", "{FC4983D6-55DB-49F6-91EA-E4D4C1546A3C}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -83,8 +87,23 @@ Global
 		{8CC780CE-FC57-4912-B3A6-5F0362BE9CC9}.Release|x64.Build.0 = Release|Any CPU
 		{8CC780CE-FC57-4912-B3A6-5F0362BE9CC9}.Release|x86.ActiveCfg = Release|Any CPU
 		{8CC780CE-FC57-4912-B3A6-5F0362BE9CC9}.Release|x86.Build.0 = Release|Any CPU
+		{FC4983D6-55DB-49F6-91EA-E4D4C1546A3C}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{FC4983D6-55DB-49F6-91EA-E4D4C1546A3C}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{FC4983D6-55DB-49F6-91EA-E4D4C1546A3C}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{FC4983D6-55DB-49F6-91EA-E4D4C1546A3C}.Debug|x64.Build.0 = Debug|Any CPU
+		{FC4983D6-55DB-49F6-91EA-E4D4C1546A3C}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{FC4983D6-55DB-49F6-91EA-E4D4C1546A3C}.Debug|x86.Build.0 = Debug|Any CPU
+		{FC4983D6-55DB-49F6-91EA-E4D4C1546A3C}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{FC4983D6-55DB-49F6-91EA-E4D4C1546A3C}.Release|Any CPU.Build.0 = Release|Any CPU
+		{FC4983D6-55DB-49F6-91EA-E4D4C1546A3C}.Release|x64.ActiveCfg = Release|Any CPU
+		{FC4983D6-55DB-49F6-91EA-E4D4C1546A3C}.Release|x64.Build.0 = Release|Any CPU
+		{FC4983D6-55DB-49F6-91EA-E4D4C1546A3C}.Release|x86.ActiveCfg = Release|Any CPU
+		{FC4983D6-55DB-49F6-91EA-E4D4C1546A3C}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(NestedProjects) = preSolution
+		{FC4983D6-55DB-49F6-91EA-E4D4C1546A3C} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
 	EndGlobalSection
 EndGlobal

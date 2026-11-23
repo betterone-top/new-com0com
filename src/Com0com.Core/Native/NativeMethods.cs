@@ -95,6 +95,7 @@ internal static class NativeMethods
     public const uint DICS_FLAG_CONFIGSPECIFIC = 2;
 
     public const uint DIREG_DEV = 1;
+    public const uint DIREG_DRV = 2;
     public const uint DICD_GENERATE_ID = 1;
 
     public const uint DI_NEEDRESTART = 0x00000080;
@@ -114,6 +115,7 @@ internal static class NativeMethods
     public const uint DN_NEED_RESTART = 0x00000100;
     public const uint DN_HAS_PROBLEM = 0x00000400;
     public const uint CM_PROB_DISABLED = 0x00000016;
+    public const uint CM_PROB_NOT_CONFIGURED = 0x00000001;
 
     public const uint WAIT_OBJECT_0 = 0;
     public const uint WAIT_TIMEOUT = 0x102;
@@ -246,6 +248,12 @@ internal static class NativeMethods
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool UpdateDriverForPlugAndPlayDevicesW(IntPtr hwndParent, string hardwareId,
         string fullInfPath, uint installFlags, [MarshalAs(UnmanagedType.Bool)] out bool rebootRequired);
+
+    /// <summary>Installs the best driver from the driver store on one device (Windows 7+).</summary>
+    [DllImport("newdev.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool DiInstallDevice(IntPtr hwndParent, IntPtr deviceInfoSet, ref SP_DEVINFO_DATA deviceInfoData,
+        IntPtr driverInfoData, uint flags, [MarshalAs(UnmanagedType.Bool)] out bool needReboot);
 
     // ---------------------------------------------------------------- cfgmgr32
     [DllImport("cfgmgr32.dll")]

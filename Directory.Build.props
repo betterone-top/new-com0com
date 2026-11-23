@@ -15,7 +15,7 @@
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Authors>Big Mouse</Authors>
     <Company>Big Mouse</Company>
-    <Product>NewVirtualCOMPair</Product>
+    <Product>NewVirtualSerial</Product>
     <Copyright>Copyright (c) 2026 Big Mouse. Based on com0com by Vyacheslav Frolov. GPLv3+</Copyright>
   </PropertyGroup>
 </Project>

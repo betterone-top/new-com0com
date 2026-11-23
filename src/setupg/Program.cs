@@ -21,7 +21,7 @@ internal sealed class App : Application
     {
         Styles.Add(new FluentTheme { DensityStyle = DensityStyle.Compact });
         RequestedThemeVariant = ThemeVariant.Light;
-        Name = "NewVirtualCOMPair";
+        Name = "NewVirtualSerial";
     }
 
     public override void OnFrameworkInitializationCompleted()

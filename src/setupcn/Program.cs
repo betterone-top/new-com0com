@@ -8,7 +8,7 @@ namespace Com0com.Cli;
 
 internal sealed class UsageException(string message) : Exception(message);
 
-internal static class Program
+internal static partial class Program
 {
     private const int ExitOk = 0;
     private const int ExitFailed = 1;
@@ -17,6 +17,14 @@ internal static class Program
 
     private static int Main(string[] args)
     {
+        // Started by the service manager (no console): run the loopback echo service.
+        if (args.Length == 2 && args[0].Equals("loopback", StringComparison.OrdinalIgnoreCase) && args[1] == LoopbackService.RunArgument)
+        {
+            if (LoopbackService.RunAsService()) return ExitOk;
+            Console.Error.WriteLine($"error: 'loopback {LoopbackService.RunArgument}' is started by the Windows service manager; use 'setupcn loopback run' to echo in the foreground.");
+            return ExitUsage;
+        }
+
         Console.OutputEncoding = Encoding.UTF8;
 
         if (args.Length == 0)
@@ -33,7 +41,7 @@ internal static class Program
 
     private static int Shell()
     {
-        Console.WriteLine("NewVirtualCOMPair shell. Type 'help' for commands, 'exit' to quit.");
+        Console.WriteLine("NewVirtualSerial shell. Type 'help' for commands, 'exit' to quit.");
         while (true)
         {
             Console.Write("setupcn> ");
@@ -71,7 +79,7 @@ internal static class Program
     private static int Run(string[] argv, bool interactive)
     {
         var ui = new ConsoleUi();
-        var options = new SetupOptions { InfDirectory = DefaultInfDir() };
+        var options = new SetupOptions { InfDirectory = DefaultInfDir(), FastInstall = true, SkipStaleNumbers = true };
         var a = new Args(argv);
         int waitSeconds = 0;
         bool waitAsk = false, json = false;
@@ -131,7 +139,8 @@ internal static class Program
             Console.Error.WriteLine($"error: {e.Message}");
             return ExitFailed;
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException
+                                       or System.ComponentModel.Win32Exception)
         {
             Console.Error.WriteLine($"error: {e.Message}");
             return ExitFailed;
@@ -141,7 +150,8 @@ internal static class Program
     private static readonly HashSet<string> Commands =
     [
         "list", "ls", "pair", "add", "remove", "rm", "port", "set", "reset", "show",
-        "driver", "enable", "disable", "names", "wait", "version",
+        "driver", "enable", "disable", "names", "wait", "version", "loopback", "lb", "serial",
+        "uninstall-package", // run by the uninstaller (not in the help)
     ];
 
     private static bool Dispatch(string cmd, Args a, Com0comSetup setup, ConsoleUi ui, bool json, bool interactive)
@@ -183,7 +193,7 @@ internal static class Program
                     "update" => setup.Update(),
                     "reload" => setup.Reload(),
                     "preinstall" => setup.Preinstall(),
-                    "uninstall" => ConfirmUninstall(ui) && setup.Uninstall(),
+                    "uninstall" => ConfirmUninstall(ui) && UninstallAll(setup, ui),
                     "clean" or "infclean" => setup.InfClean(),
                     _ => throw new UsageException($"unknown driver subcommand '{sub}'"),
                 };
@@ -226,6 +236,15 @@ internal static class Program
                 return setup.WaitForInstallCompletion(sec == 0 ? -1 : sec, ask && !ui.Silent);
             }
 
+            case "loopback" or "lb":
+                return LoopbackCmd(a, setup, ui, json);
+
+            case "serial":
+                return SerialCmd(a, setup, ui, json);
+
+            case "uninstall-package":
+                return PackageUninstall(a, setup, ui);
+
             case "version":
                 a.End();
                 ui.Print($"setupcn {BuildInfo.Version}");
@@ -246,15 +265,57 @@ internal static class Program
             "pair" => sub is "list" or "ls",
             "port" => sub == "show",
             "names" => sub == "busy" || (sub == "friendly" && !a.Contains("--update")),
+            "serial" => sub is "" or "scan" or "list" or "ls",
+            "uninstall-package" => a.Contains("--dry-run"),
+            "loopback" or "lb" => sub is "" or "list" or "ls" or "run" || (sub == "service" && a.PeekAt(1)?.ToLowerInvariant() == "status"),
             _ => false,
         };
     }
 
-    private static bool ConfirmUninstall(ConsoleUi ui)
+    /// <summary>driver uninstall: the loopback service goes first, so that it doesn't hold the echo ports.</summary>
+    private static bool UninstallAll(Com0comSetup setup, ConsoleUi ui)
+    {
+        if (LoopbackService.Uninstall()) ui.Print("Removed the loopback service.");
+        Loopback.UnregisterAll();
+        return setup.Uninstall();
+    }
+
+    private static bool ConfirmUninstall(ConsoleUi ui) =>
+        Confirm(ui, "This removes all port pairs and the com0com driver. Continue? [y/N] ");
+
+    private static bool Confirm(ConsoleUi ui, string question)
     {
         if (ui.Silent || Console.IsInputRedirected) return true;
-        Console.Write("This removes all port pairs and the com0com driver. Continue? [y/N] ");
+        Console.Write(question);
         return Console.ReadLine()?.Trim().StartsWith('y') == true;
+    }
+
+    /// <summary>A pair number ("5", from = to) or a range ("3-9").</summary>
+    internal static (int From, int To, bool IsRange) ParsePairNumbers(string t)
+    {
+        int dash = t.IndexOf('-', 1);
+        if (dash < 0)
+        {
+            if (!int.TryParse(t, NumberStyles.None, CultureInfo.InvariantCulture, out int n))
+                throw new UsageException($"invalid pair number '{t}'");
+            return (n, n, false);
+        }
+        if (!int.TryParse(t.AsSpan(0, dash), NumberStyles.None, CultureInfo.InvariantCulture, out int from) ||
+            !int.TryParse(t.AsSpan(dash + 1), NumberStyles.None, CultureInfo.InvariantCulture, out int to) || to < from)
+            throw new UsageException($"invalid pair range '{t}'");
+        return (from, to, true);
+    }
+
+    /// <summary>Removes pairs; loopbacks among them are released by the service first (all at once).</summary>
+    internal static bool RemovePairs(Com0comSetup setup, ConsoleUi ui, List<int> nums, IReadOnlyList<PairInfo>? pairs = null)
+    {
+        int count = nums.Distinct().Count();
+        var r = count > 1
+            ? StoppableBatch(ui, count, token => Loopback.RemoveMany(setup, nums, PrintProgress(ui), pairs, token))
+            : Loopback.RemoveMany(setup, nums, null, pairs);
+        if (r.Cancelled) ui.Print($"Cancelled. Removed {r.Done} of {count} pairs; {r.Skipped} left as they were.");
+        else if (count > 1) ui.Print($"Removed {r.Done} of {count} pairs.");
+        return r.Done == count;
     }
 
     // ------------------------------------------------------------------ pair
@@ -272,13 +333,13 @@ internal static class Program
                 int num = -1;
                 var prmsA = new List<string>();
                 var prmsB = new List<string>();
-                string? n = null;
+                string? n = null, realA = null, realB = null;
                 while (a.Next() is { } t)
                 {
                     switch (t)
                     {
-                        case "-a" or "--a": prmsA.Add(PortArg(a.OptionValue(t))); break;
-                        case "-b" or "--b": prmsB.Add(PortArg(a.OptionValue(t))); break;
+                        case "-a" or "--a": prmsA.Add(PortArg(a.OptionValue(t), ref realA)); break;
+                        case "-b" or "--b": prmsB.Add(PortArg(a.OptionValue(t), ref realB)); break;
                         case "--both": var v = PortArg(a.OptionValue(t)); prmsA.Add(v); prmsB.Add(v); break;
                         case "--id": n = a.OptionValue(t); break;
                         default:
@@ -290,8 +351,25 @@ internal static class Program
                 if (n != null && (!int.TryParse(n, NumberStyles.None, CultureInfo.InvariantCulture, out num) || num < 0))
                     throw new UsageException($"invalid pair number '{n}'");
 
-                int i = setup.InstallPair(num, Join(prmsA), Join(prmsB));
-                if (i < 0) return false;
+                if (realA != null && realA.Equals(realB, StringComparison.OrdinalIgnoreCase))
+                    throw new UsageException($"the same port name {realA} is given for both ports");
+                if (!setup.IsComNameFree(realA) || !setup.IsComNameFree(realB)) return false;
+                if (prmsA.Concat(prmsB).Any(s => s.Contains(C0C.PortNameComClass, StringComparison.OrdinalIgnoreCase)) &&
+                    !setup.EnsureComClassInf())
+                    return false;
+                int i;
+                var reserved = setup.ReserveComNames([realA, realB]);
+                try
+                {
+                    i = setup.InstallPair(num, Join(prmsA), Join(prmsB));
+                    if (i < 0) return false;
+                    if (!setup.AssignComNames(i, realA, realB, reserved)) return false;
+                }
+                finally
+                {
+                    setup.ReleaseComNames(reserved);
+                }
+                setup.WaitPairReady(i);
                 if (json) PrintJson(ui, setup.ListPairs().Where(p => p.Num == i));
                 else ui.Print($"Installed pair {i}: {C0C.PortId(true, i)} <-> {C0C.PortId(false, i)}");
                 return true;
@@ -300,16 +378,40 @@ internal static class Program
             case "remove" or "rm":
             {
                 var nums = new List<int>();
+                var ranges = new List<(int From, int To)>();
+                bool all = false;
                 while (a.Next() is { } t)
                 {
-                    if (!int.TryParse(t, NumberStyles.None, CultureInfo.InvariantCulture, out int n))
-                        throw new UsageException($"invalid pair number '{t}'");
-                    nums.Add(n);
+                    if (t.Equals("all", StringComparison.OrdinalIgnoreCase)) { all = true; continue; }
+                    var (from, to, isRange) = ParsePairNumbers(t);
+                    if (isRange) ranges.Add((from, to));
+                    else nums.Add(from);
+                }
+                List<PairInfo>? installed = null;
+                if (ranges.Count > 0)
+                {
+                    // A range means the pairs (and leftover loopbacks) that exist in it; gaps are fine.
+                    installed = setup.ListPairs();
+                    var inRange = installed.Select(p => p.Num).Union(Loopback.Registered())
+                        .Where(n => ranges.Any(r => n >= r.From && n <= r.To)).Order().ToList();
+                    if (inRange.Count == 0 && nums.Count == 0 && !all)
+                    {
+                        ui.Print($"No pairs in {string.Join(", ", ranges.Select(r => $"{r.From}-{r.To}"))}.");
+                        return false;
+                    }
+                    nums.AddRange(inRange);
+                }
+                if (all)
+                {
+                    if (nums.Count > 0 || ranges.Count > 0) throw new UsageException("'all' can't be combined with pair numbers");
+                    installed = setup.ListPairs();
+                    nums = installed.Select(p => p.Num).ToList();
+                    if (nums.Count == 0) { ui.Print("No pairs are installed."); return true; }
+                    if (!Confirm(ui, $"This removes all {nums.Count} port pairs (including loopback ports). Continue? [y/N] "))
+                        return false;
                 }
                 if (nums.Count == 0) throw new UsageException("missing pair number");
-                bool ok = true;
-                foreach (int n in nums) ok &= setup.RemovePair(n);
-                return ok;
+                return RemovePairs(setup, ui, nums, installed);
             }
 
             default:
@@ -317,8 +419,20 @@ internal static class Program
         }
     }
 
-    /// <summary>"-a COM5" is shorthand for "-a PortName=COM5".</summary>
+    /// <summary>"-a CNCX" is shorthand for "-a PortName=CNCX".</summary>
     private static string PortArg(string v) => v is "-" or "*" || v.Contains('=') ? v : "PortName=" + v;
+
+    /// <summary>
+    /// "-a COM5": installed as COM# and renamed to COM5 afterwards, so the port is listed under
+    /// "Ports (COM &amp; LPT)" (<paramref name="real"/> gets COM5). "-a PortName=COM5" keeps the original behaviour.
+    /// </summary>
+    private static string PortArg(string v, ref string? real)
+    {
+        var (name, r) = Com0comSetup.PortsClassName(v);
+        if (r == null) return PortArg(v);
+        real = r;
+        return "PortName=" + name;
+    }
 
     private static string Join(List<string> parts)
     {
@@ -531,6 +645,8 @@ internal sealed class Args(string[] argv)
     public string? Optional() => Next();
 
     public string? Peek() => _pos < _rest.Count ? _rest[_pos] : null;
+
+    public string? PeekAt(int offset) => _pos + offset < _rest.Count ? _rest[_pos + offset] : null;
 
     public bool Contains(string s) => _rest.Skip(_pos).Any(x => x.Equals(s, StringComparison.OrdinalIgnoreCase));
 

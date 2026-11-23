@@ -12,6 +12,11 @@ void Check(string name, bool ok, string? detail = null)
 void Eq<T>(string name, T expected, T actual) =>
     Check(name, EqualityComparer<T>.Default.Equals(expected, actual), $"expected '{expected}', got '{actual}'");
 
+bool Throws(Action a)
+{
+    try { a(); return false; } catch (ArgumentException) { return true; }
+}
+
 PortParameters Apply(string s)
 {
     var p = new PortParameters("CNCA0");
@@ -110,6 +115,59 @@ Check("no match C*1", !Com0comSetup.MatchPattern("C*1", "CNCA10"));
 var sorted = new List<string> { "COM10", "COM2", "CNCA0", "COM1" };
 sorted.Sort(Com0comSetup.NaturalCompare);
 Eq("natural sort", "CNCA0,COM1,COM2,COM10", string.Join(',', sorted));
+
+// ---- loopback wiring
+var lbA = Apply("PortName=COM#," + Loopback.WiringA);
+Eq("loopback A format", "PortName=COM#,cts=lrts,dsr=ldtr,dcd=ldtr", lbA.Format(false));
+Check("loopback A wired", Loopback.IsWired(lbA));
+Check("plain port not wired", !Loopback.IsWired(new PortParameters("CNCA0")));
+Check("partly wired is not wired", !Loopback.IsWired(Apply("cts=lrts,dsr=ldtr")));
+Eq("loopback B", "yes", Apply(Loopback.ParametersB).GetValue("HiddenMode"));
+
+// ---- COM<n> names go through the Ports class (new tools)
+Check("COM5 is a COM number name", Com0comSetup.IsComNumberName("COM5"));
+Check("com100 is a COM number name", Com0comSetup.IsComNumberName("com100"));
+Check("COM# is not", !Com0comSetup.IsComNumberName("COM#"));
+Check("COM0 is not", !Com0comSetup.IsComNumberName("COM0"));
+Check("COM is not", !Com0comSetup.IsComNumberName("COM"));
+Check("COM5A is not", !Com0comSetup.IsComNumberName("COM5A"));
+Check("CNCA0 is not", !Com0comSetup.IsComNumberName("CNCA0"));
+Eq("Ports class name COM100", ("COM#", (string?)"COM100"), Com0comSetup.PortsClassName("com100"));
+Eq("Ports class name CNCX", ("CNCX", (string?)null), Com0comSetup.PortsClassName("CNCX"));
+
+// ---- several loopback ports at once
+Eq("names COM100 x3", "COM100,COM101,COM102", string.Join(',', Loopback.Names("COM100", 3)));
+Eq("names COM# x2", "COM#,COM#", string.Join(',', Loopback.Names("COM#", 2)));
+Eq("names single", "CNCX", string.Join(',', Loopback.Names("CNCX", 1)));
+Check("names CNCX x2 rejected", Throws(() => Loopback.Names("CNCX", 2)));
+Check("names count 0 rejected", Throws(() => Loopback.Names("COM5", 0)));
+Check("names beyond COM4096 rejected", Throws(() => Loopback.Names("COM4090", 10)));
+Eq("names up to COM4096", "COM4095,COM4096", string.Join(',', Loopback.Names("COM4095", 2)));
+Eq("COM number 4096", 4096, Com0comSetup.ComNumber("COM4096"));
+Eq("COM number too big", 0, Com0comSetup.ComNumber("COM4097"));
+Eq("COM number overflow", 0, Com0comSetup.ComNumber("COM99999999999"));
+Check("overflow name is not a COM number", !Com0comSetup.IsComNumberName("COM99999999999"));
+Check("several overflow names rejected", Throws(() => Loopback.Names("COM99999999999", 2)));
+
+// leftovers of an earlier pair with the same number are overwritten
+PortParameters Over(string old, string apply)
+{
+    var p = Apply(old);
+    if (!p.TryApply(apply, out var e)) throw new Exception($"apply '{apply}' failed: {e}");
+    return p;
+}
+var lbA2 = Over("PortName=COM9,EmuOverrun=yes,PlugInMode=yes,ri=on", Loopback.ParametersForA("COM#", "EmuBR=yes"));
+Eq("loopback A name", "COM#", lbA2.PortName);
+Check("loopback A wired over leftovers", Loopback.IsWired(lbA2));
+Eq("loopback A leftover reset", "no", lbA2.GetValue("PlugInMode"));
+Eq("loopback A leftover reset ri", "!on", lbA2.GetValue("ri"));
+Eq("loopback A extra", "yes", lbA2.GetValue("EmuBR"));
+var lbB2 = Over("PortName=COM8,EmuOverrun=yes,ExclusiveMode=yes", Loopback.ParametersForB());
+Eq("loopback B name reset", "CNCA0", lbB2.PortName);
+Eq("loopback B leftover reset", "no", lbB2.GetValue("EmuOverrun"));
+Eq("loopback B exclusive reset", "no", lbB2.GetValue("ExclusiveMode"));
+Eq("loopback B hidden", "yes", lbB2.GetValue("HiddenMode"));
+Eq("service command line", "\"C:\\x y\\setupcn.exe\" loopback service-run", LoopbackService.CommandLine(@"C:\x y\setupcn.exe"));
 
 Console.WriteLine($"{passed} passed, {failed} failed");
 return failed == 0 ? 0 : 1;

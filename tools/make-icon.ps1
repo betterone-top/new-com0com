@@ -5,6 +5,7 @@
     com0com.ico  setupg  (no badge; Windows adds the UAC shield itself)
     setupc.ico   setupc  (dark ">_" console badge: original command line)
     setupcn.ico  setupcn (blue ">_" console badge: new command line)
+    setupgn.ico  setupgn (blue window badge: new GUI)
 
 .PARAMETER OutDir
   Output directory (default: ..\src).
@@ -71,8 +72,9 @@ function Draw-Plug($g, [float]$cy, $accent, [float]$line, [bool]$small) {
     $g.FillPath((New-Object System.Drawing.SolidBrush((C '#5B636C' 200))), $slot)
 }
 
-# Console badge (">_") in the lower right corner; drawn in device pixels so it stays crisp.
-function Draw-Badge($g, [int]$size, $fill) {
+# Badge in the lower right corner: ">_" console glyph, or a window glyph ($window);
+# drawn in device pixels so it stays crisp.
+function Draw-Badge($g, [int]$size, $fill, [bool]$window = $false) {
     $g.ResetTransform()
     # relatively larger on small icons so it remains recognisable
     $frac = if ($size -le 24) { 0.62 } elseif ($size -le 48) { 0.55 } else { 0.5 }
@@ -84,8 +86,17 @@ function Draw-Badge($g, [int]$size, $fill) {
     $edge = New-Object System.Drawing.Pen((C '#FFFFFF'), [single][Math]::Max(1.0, $size / 64))
     $g.DrawPath($edge, $rect)
 
-    # ">_" glyph
     $t = [single][Math]::Max(1.0, $w * 0.11)
+    if ($window) {
+        # window glyph: outline with a solid title bar
+        $wx = $x + $w * 0.22; $wy = $y + $h * 0.24; $ww = $w * 0.56; $wh = $h * 0.52
+        $wp = New-Object System.Drawing.Pen((C '#FFFFFF'), [single][Math]::Max(1.0, $w * 0.08))
+        $g.DrawRectangle($wp, [single]$wx, [single]$wy, [single]$ww, [single]$wh)
+        $g.FillRectangle((New-Object System.Drawing.SolidBrush((C '#FFFFFF'))), [single]$wx, [single]$wy, [single]$ww, [single]($wh * 0.30))
+        return
+    }
+
+    # ">_" glyph
     $pen = New-Object System.Drawing.Pen((C '#FFFFFF'), $t)
     $pen.StartCap = 'Round'; $pen.EndCap = 'Round'; $pen.LineJoin = 'Round'
     if ($size -le 20) { $pen.StartCap = 'Flat'; $pen.EndCap = 'Flat'; $pen.LineJoin = 'Miter' }
@@ -98,7 +109,7 @@ function Draw-Badge($g, [int]$size, $fill) {
     $g.DrawLine($pen, [single]($x + $w * 0.52), [single]$uy, [single]($x + $w * 0.78), [single]$uy)
 }
 
-function Render([int]$size, $badge) {
+function Render([int]$size, $badge, [bool]$window = $false) {
     $bmp = New-Object System.Drawing.Bitmap $size, $size, ([System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
     $g = [System.Drawing.Graphics]::FromImage($bmp)
     $g.SmoothingMode = 'AntiAlias'
@@ -139,16 +150,16 @@ function Render([int]$size, $badge) {
     Draw-Plug $g 8.0 $red $line $small
     Draw-Plug $g 24.0 $dark $line $small
 
-    if ($badge) { Draw-Badge $g $size $badge }
+    if ($badge) { Draw-Badge $g $size $badge $window }
     $g.Dispose()
     $bmp
 }
 
 # ---------------------------------------------------------------- pack the .ico (PNG entries)
-function Write-Ico([string]$name, $badge) {
+function Write-Ico([string]$name, $badge, [bool]$window = $false) {
     $out = Join-Path (Resolve-Path $OutDir) $name
     $images = foreach ($size in $Sizes) {
-        $bmp = Render $size $badge
+        $bmp = Render $size $badge $window
         if ($Preview) {
             New-Item -ItemType Directory -Force $Preview | Out-Null
             $bmp.Save((Join-Path $Preview ("{0}-{1}.png" -f [IO.Path]::GetFileNameWithoutExtension($name), $size)), [System.Drawing.Imaging.ImageFormat]::Png)
@@ -178,3 +189,4 @@ function Write-Ico([string]$name, $badge) {
 Write-Ico 'com0com.ico' $null            # setupg
 Write-Ico 'setupc.ico' (C '#3A3F45')     # original command line: dark console
 Write-Ico 'setupcn.ico' (C '#0067C0')    # new command line: blue console
+Write-Ico 'setupgn.ico' (C '#0067C0') $true  # new GUI: blue window

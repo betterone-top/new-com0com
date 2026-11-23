@@ -63,7 +63,7 @@ internal sealed class MainWindow : Window
 
     public MainWindow()
     {
-        Title = "NewVirtualCOMPair";
+        Title = "NewVirtualSerial";
         Icon = App.Icon;
         Width = 445 * Scale;
         Height = 366 * Scale;
@@ -538,8 +538,8 @@ internal sealed class MainWindow : Window
                 Item("Show log", () => { ShowLog(); return Task.CompletedTask; }),
                 Item("Port parameters help", () => MessageDialog.ShowInfoAsync(this, PortParameters.Help, "Port parameters")),
                 Item("About", () => MessageDialog.ShowInfoAsync(this,
-                    $"NewVirtualCOMPair {BuildInfo.Version}\n\n" +
-                    "NewVirtualCOMPair by Big Mouse\n" +
+                    $"NewVirtualSerial {BuildInfo.Version}\n\n" +
+                    "NewVirtualSerial by Big Mouse\n" +
                     "Virtual serial port pairs: setup tools for the com0com driver. A hobby project, no warranty.\n" +
                     $"Driver directory: {_setup.Options.InfDirectory}\n\n" +
                     "This program: GNU GPL v3 or later.\n" +
@@ -555,7 +555,7 @@ internal sealed class MainWindow : Window
         _busy = true;
         _canvas.IsEnabled = false;
         Cursor = new Cursor(StandardCursorType.Wait);
-        Title = $"NewVirtualCOMPair - {status}...";
+        Title = $"NewVirtualSerial - {status}...";
         AppendLog($"\n=== {status} ===\n");
         try
         {
@@ -572,7 +572,7 @@ internal sealed class MainWindow : Window
             _busy = false;
             _canvas.IsEnabled = true;
             Cursor = Cursor.Default;
-            Title = "NewVirtualCOMPair";
+            Title = "NewVirtualSerial";
             UpdateButtons();
         }
     }
@@ -625,7 +625,7 @@ internal sealed class LogWindow : Window
 
     public LogWindow(string text)
     {
-        Title = "NewVirtualCOMPair - log";
+        Title = "NewVirtualSerial - log";
         Icon = App.Icon;
         Width = 760;
         Height = 420;
