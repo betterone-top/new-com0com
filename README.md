@@ -30,6 +30,10 @@ in C# (.NET 10) by **Big Mouse**. **The driver itself is unchanged** (com0com.sy
 **Rule of thumb:** `setupc` and `setupg` stay as the originals were; everything new goes into `setupcn`
 and `setupgn`.
 
+## Picture
+<img width="840" height="605" alt="image" src="https://github.com/user-attachments/assets/377261ed-1b53-4302-9773-8a34d773efed" />
+<img width="942" height="677" alt="image" src="https://github.com/user-attachments/assets/7078725a-82a4-497d-b7c7-f1cbb143a40b" />
+
 ## Build
 
 ```powershell
